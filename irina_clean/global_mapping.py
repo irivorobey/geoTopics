@@ -10,8 +10,8 @@ class GlobalMapping():
     
     def __init__(self, df_distances, df_prob, df_total, distance_func,
                  similarity_sigma=0.1, static_articles_threshold=500,
-                 dyn_similarity_threshold=0.1, dyn_cluster_size_threshold=0.01):
-        self._random_seed = 10
+                 dyn_similarity_threshold=0.1, dyn_cluster_size_threshold=0.01, agg_function=None, random_seed=10):
+        self._random_seed = random_seed
         self._year_list = df_prob.index.get_level_values(1).unique().sort_values().to_list()
 
         self._df_mapping = None
@@ -23,7 +23,7 @@ class GlobalMapping():
         self._modularity = None
 
         self.detect_static_clusters(df_distances, df_total, similarity_sigma, static_articles_threshold)
-        self.calculate_barycenters(df_prob)
+        self.calculate_barycenters(df_prob, agg_function)
         self.calculate_articles(df_total)
         self.detect_dynamic_clusters(
             distance_func,
@@ -176,21 +176,33 @@ class GlobalMapping():
             .groupby(["year", "static_cluster"]).total.sum().to_frame("total")
         )
 
-    def calculate_barycenters(self, df_prob):
+    def calculate_barycenters(self, df_prob, agg_function):
 
         df_prob_flat = df_prob.reset_index()  # assumes (country, year) index
         df = self._df_mapping.merge(df_prob_flat, on=["country", "year"])
         # --- compute barycenters per (year, cluster) ---
 
-        # print(df)
-        df_barycenters = (
-            df
-            .drop(columns="country")
-            .groupby(["year", "static_cluster"])
-            .mean()
-        )
-        df_barycenters = df_barycenters.div(df_barycenters.sum(axis=1), axis=0)
-        self._df_barycenters = df_barycenters
+        if agg_function is None:
+            df_barycenters = (
+                df
+                .drop(columns="country")
+                .groupby(["year", "static_cluster"])
+                .mean()
+            )
+            df_barycenters = df_barycenters.div(df_barycenters.sum(axis=1), axis=0)
+            self._df_barycenters = df_barycenters
+        else:
+            df_barycenters = (
+                df
+                .drop(columns="country")
+                .set_index(["year", "static_cluster"])
+                .groupby(level=[0, 1])
+                .apply(agg_function)
+                .xs("barycenter", level=2)
+            )
+            # print(df_barycenters)
+            self._df_barycenters = df_barycenters
+
         return
     
     def detect_dynamic_clusters(self, distance_func, similarity_threshold=0.1, article_threshold=0.01, ):

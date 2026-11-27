@@ -72,8 +72,12 @@ def get_domain_pct(df, subfield_tree, domain):
     ) * 100)
 
 
-def plot_two_profiles(df1, df2, subfield_tree, w1_tree, labels=["Profile 1", "Profile 2"], title="Tree-Wasserstein distance", names=None):
+def plot_two_profiles(df1, df2, subfield_tree, w1_tree, labels=["Profile 1", "Profile 2"],
+                      title="Tree-Wasserstein distance", names=None, top_n = 0, offset_dict = None):
     fig, ax = plt.subplots(figsize = (20, 5))
+
+    df1 = df1[subfield_tree.ordered_subfield_ids]
+    df2 = df2[subfield_tree.ordered_subfield_ids]
 
     ax.bar(df1.index.astype(str), df1.values, color="#1F6173", alpha=0.3)
     ax.scatter(df1.index.astype(str), df1.values, s=10, color="#1F6173", label=labels[0])
@@ -99,6 +103,29 @@ def plot_two_profiles(df1, df2, subfield_tree, w1_tree, labels=["Profile 1", "Pr
         start_domain = subfield_tree.df_subfield.query("field_id == @field").subfield_id.iloc[0].astype(str)
         ax.axvline(start_domain, color="grey", linestyle="--", alpha=0.2)
 
+    if top_n > 0:
+        top_n1 = df1.nlargest(top_n).index.astype(int)
+        top_n2 = df2.nlargest(top_n).index.astype(int)
+
+        top_n_list = list(set(top_n1).union(set(top_n2)))
+        df_tmp = pd.concat([df1.loc[top_n_list], df2.loc[top_n_list]], axis=1)
+        top_n_vals = df_tmp.max(axis=1).values.tolist()
+        top_n_names = [subfield_tree.df_subfield.query(f"subfield_id == {subfield}").subfield_name.tolist()[0] for subfield in top_n_list]
+        for subfield, offset_val in offset_dict.items():
+            if subfield in top_n_list:
+                idx = top_n_list.index(subfield)
+                top_n_vals[idx] += offset_val
+        
+
+        for i in range(len(top_n_list)):
+                # ax.axvline(subfield, color="black", linestyle="--", alpha=0.5)
+            ax.text(str(top_n_list[i]), top_n_vals[i]+0.001, top_n_names[i], rotation=0, fontsize=12, ha="center", va="bottom", color="black")
+    max_val_name = max(top_n_vals) + 0.001 if top_n_vals else 0
+    max_val = max(df1.max(), df2.max(), max_val_name)
+
+    y_limits = (0, max(max_val, max_val_name) + 0.01)
+    plt.ylim(y_limits)
+
     plt.legend(fontsize=14)
 
     ax.grid(axis="y", alpha=0.3)
@@ -108,8 +135,12 @@ def plot_two_profiles(df1, df2, subfield_tree, w1_tree, labels=["Profile 1", "Pr
     if names is None:
         names = labels
 
-    _ = ax.set_title(f"{names[0]} vs {names[1]}: W-tree = {wt_dist}", fontsize=16)
+    if title is None:
+        title = f"{names[0]} vs {names[1]}: W-tree = {wt_dist}"
+
+    _ = ax.set_title(title, fontsize=16)
     _ = ax.set_ylabel("Subfield probability", fontsize=14)
+    return fig
 
 
 def plot_profile_pie_fields(df_profile, subfield_tree, plot_list=None, fig=None, gs=None, gs_idx=0, ax=None, title="Profiles"):
@@ -425,6 +456,118 @@ def draw_polar(ax, df, year, r_max, color_dict_tmp):
     #     transparent=True,)
     _ = ax.text(np.pi / 2, 5*r_max, year, va="center", ha="center", fontsize=24, fontweight="bold")
 
+def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height=0.7):
+
+    df_pos = (
+        df_subfield
+        .reset_index(drop=True)
+        .reset_index(names=["position"])
+    )
+
+    # Topic boundaries and names
+    fields = (
+        df_pos.groupby("field_id", as_index=False)
+        .first()
+        .sort_values(["domain_id", "field_id"])
+    )
+
+    position_field_list = fields["position"].to_list()
+    names_field_list = fields["field_name"].to_list()
+
+    field_dict = {
+        "Environmental Science": "Environ. Sc.",
+        "Physics and Astronomy": "Phys. & Astron.",
+        "Earth and Planetary Sciences": "Earth & Planet.",
+        "Economics, Econometrics and Finance": "Econ. & Finance",
+        "Pharmacology, Toxicology and Pharmaceutics": "Pharma. & Toxicology",
+        "Veterinary": "Veterinary",
+        "Business, Management and Accounting": "Business & Account.",
+        "Immunology and Microbiology": "Immun. & Microbio.",
+        "Biochemistry, Genetics and Molecular Biology": "Biochem. & Genetics",
+        "Arts and Humanities": "Arts & Humanities",
+        "Agricultural and Biological Sciences": "Agricult. & Bio. Sc.",
+        "Dentistry": "Dentistry",
+        "Nursing": "Nursing",
+        "Chemical Engineering": "Chemical Eng." 
+    }
+
+    n = df.shape[1]
+    x = np.arange(n)
+
+    # Plot curves with a light fill
+    for i, row in df.iterrows():
+        y = row.values
+        color = color_dict_tmp[i]
+
+        ax.plot(x, y, color=color, linewidth=2)
+        ax.fill_between(x, 0, y, color=color, alpha=0.12)
+
+    # Vertical lines and topic labels
+    for pos, name in zip(position_field_list, names_field_list):
+        ax.axvline(pos, color="grey", linewidth=0.8, alpha=0.7)
+
+        label = field_dict.get(name, name)
+        if len(label.split()) > 3:
+            label = " ".join(label.split()[:2]) + "\n" + " ".join(label.split()[2:])
+
+        ax.text(
+            pos+0.1, field_height, label,
+            transform=ax.get_xaxis_transform(),
+            ha="left",
+            va="bottom",
+            fontsize=field_font,
+            rotation=90
+        )
+
+    ax.axhline(0, color="grey", linewidth=0.8)
+
+    ax.set_xlim(0, n - 1)
+    ax.set_ylim(-2 * r_max, 3 * r_max)
+    ax.set_xticks([])
+    ax.set_yticks([])
+
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    ax.spines["left"].set_visible(False)
+
+    # Domain colour strip at the bottom
+    domains = (
+        df_pos.groupby("domain_name", as_index=False)
+        .agg(start=("position", "min"), end=("position", "max"))
+        .sort_values("start")
+    )
+
+    # domain_colors = plt.cm.tab20(
+    #     np.linspace(0, 1, domains["domain_name"].nunique())
+    # )
+    domain_colors = [DOMAIN_COLORS[d] for d in domains.domain_name]
+
+    for (_, domain), color in zip(domains.iterrows(), domain_colors):
+        
+        start = domain["start"] 
+        ax.axvline(start, color="grey", linewidth=2)
+
+        ax.text(
+            start+0.1, 0.01, domain.domain_name,
+            transform=ax.get_xaxis_transform(),
+            ha="left",
+            va="bottom",
+            fontsize=field_font,
+            fontweight="bold",
+            rotation=0
+        )
+        # - 0.5
+        # end = domain["end"] + 0.5
+
+        # ax.axvspan(
+        #     start, end,
+        #     ymin=0.015, ymax=0.045,
+        #     color=color,
+        #     alpha=0.9,
+        #     clip_on=False
+        # )
+
+    ax.set_title(str(year), fontsize=20, fontweight="bold")
 
 def dyn_clusters_preprocess(
     df_mapping,
@@ -1234,6 +1377,99 @@ def plot_cluster_map(
 
     ax.set_title(
         year,
+        fontsize=title_fontsize,
+        fontweight="bold",
+    )
+
+    return ax
+
+
+
+def plot_map_continuous(
+    ax,
+    df_mapping,
+    world,
+    df_country,
+    plot_columns,
+    cmap = "Accent",
+    title="Continuous map",
+    title_fontsize=22,
+    alpha2_country = "alpha-2",
+    color_range=None
+):
+    """
+    Plot dynamic clusters on a world map for a given year.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        Axis on which to draw the map.
+
+    df_mapping : pd.DataFrame
+        Country-to-cluster mapping.
+
+    world : geopandas.GeoDataFrame
+        World geometries.
+
+    df_country : pd.DataFrame
+        Country code mapping containing 'alpha-2' and 'alpha-3'.
+
+    color_dict_tmp : dict
+        Mapping from dynamic cluster to color.
+
+    Returns
+    -------
+    ax : matplotlib.axes.Axes
+    """
+
+    # ------------------------------------------------------------
+    # Merge country cluster information with country codes
+    # ------------------------------------------------------------
+
+    mapping = (
+        df_mapping
+        .merge(
+            df_country[[alpha2_country, "alpha-3"]],
+            left_on="country",
+            right_on=alpha2_country,
+            how="left",
+        )
+    )
+
+    # ------------------------------------------------------------
+    # Merge with world geometry
+    # ------------------------------------------------------------
+
+    world_ = world.merge(
+        mapping,
+        left_on="ISO_A3_EH",
+        right_on="alpha-3",
+        how="left",
+    )
+
+    # ------------------------------------------------------------
+    # Plot
+    # ------------------------------------------------------------
+
+    world_.plot(
+        column=plot_columns,
+        edgecolor="#242424",
+        linewidth=0.6,
+        ax=ax,
+        cmap=cmap,
+        vmin=color_range[0],
+        vmax=color_range[1]
+    )
+
+    # ------------------------------------------------------------
+    # Formatting
+    # ------------------------------------------------------------
+
+    ax.set_axis_off()
+    ax.margins(0)
+
+    ax.set_title(
+        title,
         fontsize=title_fontsize,
         fontweight="bold",
     )
