@@ -23,7 +23,13 @@ df_subfield.subfield_id = df_subfield.subfield_id.astype(int)
 subfield_tree = sft.SubfieldTree(df_subfield)
 
 
-def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height=0.7):
+def _tex(text):
+    """Escape ``&`` so that labels also work with ``text.usetex = True``."""
+    return text.replace("&", r"\&") if plt.rcParams["text.usetex"] else text
+
+
+def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height=0.7, title_fontsize=20, line_width=2,
+                domain_font=None, domain_bbox=None, domain_y=0.01, domain_dx=0.1):
 
     df_pos = (
         df_subfield
@@ -66,14 +72,14 @@ def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height
         y = row.values
         color = color_dict_tmp[i]
 
-        ax.plot(x, y, color=color, linewidth=2)
+        ax.plot(x, y, color=color, linewidth=line_width)
         ax.fill_between(x, 0, y, color=color, alpha=0.12)
 
     # Vertical lines and topic labels
     for pos, name in zip(position_field_list, names_field_list):
         ax.axvline(pos, color="grey", linewidth=0.8, alpha=0.7)
 
-        label = field_dict.get(name, name)
+        label = _tex(field_dict.get(name, name))
         # if len(label.split()) > 3:
         #     label = " ".join(label.split()[:2]) + "\n" + " ".join(label.split()[2:])
 
@@ -110,13 +116,15 @@ def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height
         ax.axvline(start, color="grey", linewidth=2)
 
         ax.text(
-            start+0.1, 0.01, domain.domain_name,
+            start+domain_dx, domain_y, _tex(domain.domain_name),
             transform=ax.get_xaxis_transform(),
             ha="left",
             va="bottom",
-            fontsize=field_font,
+            fontsize=field_font if domain_font is None else domain_font,
             fontweight="bold",
-            rotation=0
+            rotation=0,
+            bbox=domain_bbox,
+            zorder=5,
         )
         # - 0.5
         # end = domain["end"] + 0.5
@@ -129,7 +137,7 @@ def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height
         #     clip_on=False
         # )
 
-    ax.set_title(str(year), fontsize=20, fontweight="bold")
+    ax.set_title(str(year), fontsize=title_fontsize, fontweight="bold")
 
 
 
@@ -512,6 +520,7 @@ def dyn_clusters_draw_flow(
     color="grey",
     alpha=0.5,
     zorder=0,
+    line_width=1.5,
 ):
     from matplotlib.path import Path
     import matplotlib.patches as patches
@@ -540,12 +549,47 @@ def dyn_clusters_draw_flow(
         path,
         facecolor="none",
         edgecolor=color,
-        linewidth=1.5,
+        linewidth=line_width,
         alpha=alpha,
         zorder=zorder,
     )
 
     ax.add_patch(patch)
+
+
+def dyn_clusters_spread_labels(y_targets, gap, low=0.02, high=0.98):
+    """Label positions closest to ``y_targets`` that are at least ``gap`` apart (inside [low, high]).
+
+    Labels that would overlap are merged into a group, which is centred on its members' targets.
+    """
+    y_targets = np.asarray(y_targets, dtype=float)
+    order = np.argsort(y_targets)
+    targets = y_targets[order]
+    groups = [[k] for k in range(len(targets))]
+
+    def place(group):
+        offsets = (np.arange(len(group)) - (len(group) - 1) / 2) * gap
+        centre = np.mean(targets[group] - offsets)
+        centre = np.clip(centre, low + (len(group) - 1) / 2 * gap, high - (len(group) - 1) / 2 * gap)
+        return centre + offsets
+
+    merged = True
+    while merged:
+        merged = False
+        placed = [place(group) for group in groups]
+        for k in range(len(groups) - 1):
+            if placed[k][-1] + gap > placed[k + 1][0] + 1e-12:
+                groups[k] = groups[k] + groups[k + 1]
+                del groups[k + 1]
+                merged = True
+                break
+
+    result = np.empty(len(targets))
+    for group in groups:
+        result[group] = place(group)
+    out = np.empty(len(targets))
+    out[order] = result
+    return out
 
 
 def dyn_clusters_plot(
@@ -562,6 +606,11 @@ def dyn_clusters_plot(
         "BR": -0.025,
     },
     ax= None,
+    title="DYNAMIC CLUSTERS",
+    ylabel="Share of countries by cluster, %",
+    line_width=1.5,
+    grid_linewidth=1,
+    label_fontsize=None,
 ):
     """
     Plot dynamic clusters and country flows.
@@ -597,11 +646,12 @@ def dyn_clusters_plot(
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
 
-    ax.set_title(
-        "DYNAMIC CLUSTERS",
-        fontsize=base_fontsize + 2,
-        fontweight="bold",
-    )
+    if title:
+        ax.set_title(
+            title,
+            fontsize=base_fontsize + 2,
+            fontweight="bold",
+        )
 
     # ------------------------------------------------------------
     # Cluster rectangles
@@ -645,6 +695,7 @@ def dyn_clusters_plot(
                     color="black",
                     alpha=0.8,
                     zorder=2,
+                    line_width=line_width,
                 )
 
             else:
@@ -658,6 +709,7 @@ def dyn_clusters_plot(
                     color="lightgrey",
                     alpha=0.4,
                     zorder=2,
+                    line_width=line_width,
                 )
 
     # ------------------------------------------------------------
@@ -665,6 +717,7 @@ def dyn_clusters_plot(
     # ------------------------------------------------------------
 
     printed_list = []
+    pending_labels = []   # (country, x_end, y_end, y_label), placed after all flows are drawn
 
     for flows in cluster_flows:
 
@@ -685,6 +738,7 @@ def dyn_clusters_plot(
                     color="black",
                     alpha=0.2,
                     zorder=2,
+                    line_width=line_width,
                 )
 
                 if country not in printed_list:
@@ -694,16 +748,7 @@ def dyn_clusters_plot(
                         + label_offsets.get(country, 0)
                     )
 
-                    ax.text(
-                        x1 + 0.08,
-                        y_label,
-                        country,
-                        ha="left",
-                        va="center",
-                        fontsize=base_fontsize + 2,
-                        fontweight="bold",
-                    )
-
+                    pending_labels.append((country, x1, y1, y_label))
                     printed_list.append(country)
 
             else:
@@ -718,7 +763,32 @@ def dyn_clusters_plot(
                     color="white",
                     alpha=0.2,
                     zorder=2,
+                    line_width=line_width,
                 )
+
+    # ------------------------------------------------------------
+    # Country labels: spread apart so that they do not overlap
+    # ------------------------------------------------------------
+
+    if pending_labels:
+        label_size = base_fontsize + 2 if label_fontsize is None else label_fontsize
+        axes_height_pt = ax.get_position().height * ax.figure.get_figheight() * 72
+        positions = dyn_clusters_spread_labels(
+            [y_label for *_, y_label in pending_labels],
+            gap=1.1 * label_size / axes_height_pt,
+        )
+        for (country, x1, y1, _), y_label in zip(pending_labels, positions):
+            ax.plot([x1 + 0.005, x1 + 0.06], [y1, y_label], color="black",
+                    linewidth=line_width, alpha=0.5, zorder=2, solid_capstyle="butt")
+            ax.text(
+                x1 + 0.07,
+                y_label,
+                country,
+                ha="left",
+                va="center",
+                fontsize=label_size,
+                fontweight="bold",
+            )
 
     # ------------------------------------------------------------
     # Formatting
@@ -726,10 +796,8 @@ def dyn_clusters_plot(
 
     width = preprocessed["width"]
 
-    ax.set_ylabel(
-        "Share of countries by cluster, %",
-        fontsize=base_fontsize,
-    )
+    if ylabel:
+        ax.set_ylabel(ylabel, fontsize=base_fontsize)
 
     ax.set_xlim(0, len(year_list))
     ax.set_ylim(0, 1)
@@ -761,7 +829,7 @@ def dyn_clusters_plot(
     ax.grid(
         axis="y",
         linestyle="-",
-        linewidth=1,
+        linewidth=grid_linewidth,
         alpha=0.3,
         zorder=0,
     )
@@ -779,6 +847,7 @@ def plot_cluster_map(
     df_country,
     color_dict_tmp,
     title_fontsize=22,
+    line_width=0.6,
 ):
     """
     Plot dynamic clusters on a world map for a given year.
@@ -851,7 +920,7 @@ def plot_cluster_map(
     world_.plot(
         color=world_["color"],
         edgecolor="#242424",
-        linewidth=0.6,
+        linewidth=line_width,
         ax=ax,
     )
 
