@@ -54,13 +54,28 @@ def _framed(ax, margin=None):
     style_spines(ax)
 
 
-def _hang_field_labels(ax, top=0.97):
-    """Hang the rotated field names from the top edge of the axes, so they lie inside it."""
-    for text in ax.texts:
-        if text.get_rotation() == 90:
-            x, _ = text.get_position()
-            text.set_position((x, top))
-            text.set_va("top")
+def _hang_field_labels(ax, top=0.97, below=None, gap_pt=2):
+    """Hang the rotated field names from the top edge of the axes, so they lie inside it.
+
+    ``below={"Veterinary": "Dentistry"}`` hangs a name directly under another one (here Veterinary
+    under Dentistry, towards the zero line) instead of from the top, to keep neighbouring names apart.
+    """
+    labels = {text.get_text(): text for text in ax.texts if text.get_rotation() == 90}
+    for text in labels.values():
+        x, _ = text.get_position()
+        text.set_position((x, top))
+        text.set_va("top")
+    if not below:
+        return
+    fig = ax.figure
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    axes_box = ax.get_window_extent(renderer)
+    for name, anchor in below.items():
+        if name in labels and anchor in labels:
+            bottom_px = labels[anchor].get_window_extent(renderer).y0 - gap_pt / 72 * fig.dpi
+            x, _ = labels[name].get_position()
+            labels[name].set_position((x, (bottom_px - axes_box.y0) / axes_box.height))
 
 
 def plot_cluster_dynamics(cluster_inputs, cluster_colors, years, countries, world_map, country_metadata, plotting_module):
@@ -74,7 +89,7 @@ def plot_cluster_dynamics(cluster_inputs, cluster_colors, years, countries, worl
     grid = fig.add_gridspec(
         2 + len(years), 2,
         height_ratios=[1.5, 1.0] + [1.5] * len(years),
-        hspace=0.4, wspace=0.05,
+        hspace=0.3, wspace=0.05,
     )
     flow_axis = fig.add_subplot(grid[0, :])
     preprocessed = plotting_module.dyn_clusters_preprocess(
@@ -108,8 +123,9 @@ def plot_cluster_dynamics(cluster_inputs, cluster_colors, years, countries, worl
             line_width=LINE_WIDTH, domain_font=FONT_SIZE,
             domain_bbox=dict(facecolor=WHITE, edgecolor="none", pad=1.5, alpha=ANNOTATION_ALPHA),
             domain_y=0.03, domain_dx=1.0,
+            field_linestyle="--", domain_line_width=0.8,
         )
         _framed(metric_axis)
-        _hang_field_labels(metric_axis)
+        _hang_field_labels(metric_axis, below={"Veterinary": "Dentistry"})
         _left_title(metric_axis, f"{panel_letters[len(years[:2]) + index]}: Cluster topic representation {year}")
     return fig

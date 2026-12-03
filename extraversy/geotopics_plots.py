@@ -29,7 +29,8 @@ def _tex(text):
 
 
 def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height=0.7, title_fontsize=20, line_width=2,
-                domain_font=None, domain_bbox=None, domain_y=0.01, domain_dx=0.1):
+                domain_font=None, domain_bbox=None, domain_y=0.01, domain_dx=0.1,
+                field_linestyle="-", domain_line_width=2):
 
     df_pos = (
         df_subfield
@@ -77,7 +78,7 @@ def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height
 
     # Vertical lines and topic labels
     for pos, name in zip(position_field_list, names_field_list):
-        ax.axvline(pos, color="grey", linewidth=0.8, alpha=0.7)
+        ax.axvline(pos, color="grey", linewidth=0.8, alpha=0.7, linestyle=field_linestyle)
 
         label = _tex(field_dict.get(name, name))
         # if len(label.split()) > 3:
@@ -113,7 +114,7 @@ def draw_linear(ax, df, year, r_max, color_dict_tmp, field_font=12, field_height
     for _, domain in domains.iterrows():
         
         start = domain["start"] 
-        ax.axvline(start, color="grey", linewidth=2)
+        ax.axvline(start, color="grey", linewidth=domain_line_width)
 
         ax.text(
             start+domain_dx, domain_y, _tex(domain.domain_name),

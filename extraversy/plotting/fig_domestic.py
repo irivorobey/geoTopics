@@ -23,6 +23,7 @@ from .atoms import *
 from .plotly_tmp import *
 
 from .charts import *
+from .legends import ColorLegend, SizeLegend, add_legends
 
 
 def plot_metric_distribution(summary, color, ylabel, ylim=None, title="Metric distribution over time"):
@@ -71,6 +72,7 @@ def plot_country_alpha_distribution(
     alpha_results, cumulative=False, group_by="group", title=None, ax=None,
     show_size_legend=True, show_color_legend=True, point_size_scale=1.0,
     annotate_countries=None, jitter_width=0.24, panel_title="Country-level alpha",
+    size_legend_where=None, color_legend_where=None, legend_title_position="over",
 ):
     """Plot country-level alpha estimates with volume and region encoded."""
     results = alpha_results.copy()
@@ -117,6 +119,8 @@ def plot_country_alpha_distribution(
         size_transform=size_transform, x_label="", figsize=(FIGURE_WIDTH_IN, 6.3),
         seed=0, jitter="uniform", ax=ax,
         show_size_legend=show_size_legend, show_color_legend=show_color_legend,
+        size_legend_where=size_legend_where, color_legend_where=color_legend_where,
+        legend_title_position=legend_title_position,
         annotation_column="_plot_annotate",
         annotation_values=[True] if selected_labels else None,
         annotation_label_column="_plot_label", jitter_width=jitter_width,
@@ -235,7 +239,7 @@ def plot_country_alpha_dashboard(
     jitter_width=0.24,
 ):
     """Combine the cumulative alpha distribution and country power law panels."""
-    fig = plt.figure(figsize=(FIGURE_WIDTH_IN, 10.0), layout="constrained")
+    fig = plt.figure(figsize=(FIGURE_WIDTH_IN, 8.0), layout="constrained")
     grid = fig.add_gridspec(3, 2, height_ratios=[2, 1, 1])
     alpha_ax = fig.add_subplot(grid[0, :])
     country_axes = np.array([
@@ -244,8 +248,9 @@ def plot_country_alpha_dashboard(
     ])
 
     plot_country_alpha_distribution(
-        alpha_results, cumulative=True, title="A: Country-level alpha", panel_title=None, ax=alpha_ax,
+        alpha_results, cumulative=True, title=False, panel_title="A: Country-level alpha", ax=alpha_ax,
         show_size_legend=True, show_color_legend=False,
+        size_legend_where="above right", legend_title_position="beside",
         point_size_scale=point_size_scale,
         annotate_countries=annotate_countries,
         jitter_width=jitter_width,
@@ -285,18 +290,20 @@ def plot_domestic_international_dashboard(country_year_metrics, international_di
                                          domestic_point_edgewidth=SCATTER_EDGE_WIDTH,
                                          international_point_edgewidth=SCATTER_EDGE_WIDTH,
                                          domestic_years=(2013, 2023),
-                                         international_years=(2000, 2023)):
+                                         international_years=(2000, 2023),
+                                         size_legend_ticks=(1e3, 1e4, 1e5)):
     """Compose yearly distributions and matched-year comparisons.
 
     ``domestic_years`` / ``international_years`` are the (first, last) years compared
-    in panels C and D.
+    in panels C and D. The bubbles of C and D are sized by the publication count of the last year; the size
+    legend (``size_legend_ticks``) follows the marker scale of panel C.
 
     Annotation arguments accept individual names or explicit groups, for example
     ["France", ["US", "Russia"]].
     """
     panel_titles = panel_titles or {
-        "domestic": "Domestic production share distribution",
-        "distance": "Domestic/international distance distribution",
+        "domestic": "Domestic production share",
+        "distance": "Domestic/international distance",
         "comparison": "Domestic production by country",
         "international_comparison": "International distance comparison",
     }
@@ -348,14 +355,15 @@ def plot_domestic_international_dashboard(country_year_metrics, international_di
         title=title, layout=None)
     axes[1, 0].set_xlabel(f"Fraction domestic production, {year0}")
     axes[1, 0].set_ylabel(f"Fraction domestic production, {year1}")
-    legend_handles = [
-        marker_handle(group, markerfacecolor=color, markeredgecolor=BLACK,
-                      markeredgewidth=SCATTER_EDGE_WIDTH, markersize=MARKER_SIZE_SMALL)
-        for group, color in palette.items()
-    ]
     axes[1, 1].set_xlabel(f"Distance domestic vs international, {international_years[0]}")
     axes[1, 1].set_ylabel(f"Distance domestic vs international, {international_years[1]}")
-    fig.subplots_adjust(left=0.08, right=0.96, top=0.94, bottom=0.20,
+    fig.subplots_adjust(left=0.08, right=0.96, top=0.94, bottom=0.19,
                         hspace=0.35, wspace=0.25)
-    bottom_legend(fig, legend_handles, ncol=2, anchor=(0.5, 0.05), fontsize=FONT_SIZE)
+    n_max = paired["N1_plot"].max()
+    marker_area = lambda n: (bubble_diameter(pd.Series([n, n_max])).iloc[0] * domestic_point_size_scale) ** 2
+    add_legends(axes, [
+        SizeLegend("$N_{tot}$ last year", size_legend_ticks, area_function=marker_area, where="under left",
+                   labels=[rf"$10^{{{int(round(np.log10(tick)))}}}$" for tick in size_legend_ticks]),
+        ColorLegend("UNCTAD classification", palette, where="under right"),
+    ], gap_pt=16)
     return fig, axes, results

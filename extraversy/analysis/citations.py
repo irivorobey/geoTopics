@@ -6,9 +6,7 @@ import pandas as pd
 from results_io import DATA_ROOT, save_object, save_table
 
 SECTION = "citations"
-# Citation file behind each reported year. NOTE: citation_network_2018_paper_level.csv is currently an
-# empty file, so both years are read from the 1998 network, as in plots_all.ipynb. Point 2023 at the 2018
-# file once it is regenerated.
+# Citation file behind each reported year.
 CITATION_FILES = {
     2003: DATA_ROOT / "raw" / "citation_network_1998_paper_level.csv",
     2023: DATA_ROOT / "raw" / "citation_network_2018_paper_level.csv",
@@ -77,10 +75,32 @@ def citation_zscores(df, stratum="cited_topic"):
                         for k in (0, 1, 2)})
     return out.rename_axis("country").reset_index()
 
-CITATION_CLUSTER_ZERO_BY_YEAR = {2023: 5, 2003: 0}
+CITATION_CLUSTER_ZERO_BY_YEAR = {2023: 5, 2003: 0}   # fallback only: used when no cluster mapping is given
+CLUSTER_MAPPING_FILE = DATA_ROOT / "df_mapping_2_to_2.csv"
 
-def analyze_citations(year, source_file, stratum="cited_topic", cluster_zero_value=None):
-    """Load one citation file and return its cleaned data and country-level results."""
+
+def load_cluster_mapping(path=CLUSTER_MAPPING_FILE):
+    """Country -> cluster table of the clustering section (columns country, year, dynamic_cluster)."""
+    return pd.read_csv(path)
+
+
+def dynamic_cluster_labels(countries, cluster_mapping, year):
+    """Label of every country's *dynamic* cluster in ``year`` ("Cluster 1", ...; "No cluster" if none).
+
+    The labels are the keys of ``plotting.style.CLUSTER_COLORS``, so colours match the clustering figure.
+    """
+    mapping = (cluster_mapping[cluster_mapping["year"] == year]
+               .drop_duplicates("country").set_index("country")["dynamic_cluster"])
+    ids = pd.Series(countries).map(mapping)
+    return np.where(ids.notna(), "Cluster " + ids.fillna(-1).astype(int).astype(str), "No cluster")
+
+
+def analyze_citations(year, source_file, stratum="cited_topic", cluster_zero_value=None, cluster_mapping=None):
+    """Load one citation file and return its cleaned data and country-level results.
+
+    With ``cluster_mapping`` the ``clust`` column holds each country's dynamic cluster of that year
+    (the cluster numbers of the clustering section). Without it, the citation file's own 0 / 1 split is used.
+    """
     if year not in CITATION_CLUSTER_ZERO_BY_YEAR:
         raise ValueError(f"Unsupported citation year: {year}")
 
@@ -98,9 +118,12 @@ def analyze_citations(year, source_file, stratum="cited_topic", cluster_zero_val
     )
     z_scores = citation_zscores(citations, stratum=stratum)
     raw_clusters = z_scores["country"].map(cluster_by_country)
-    z_scores["clust"] = np.where(
-        raw_clusters == cluster_zero_value, "Cluster 0", "Cluster 1"
-    )
+    if cluster_mapping is not None:
+        z_scores["clust"] = dynamic_cluster_labels(z_scores["country"], cluster_mapping, year)
+    else:
+        z_scores["clust"] = np.where(
+            raw_clusters == cluster_zero_value, "Cluster 0", "Cluster 1"
+        )
 
     citation_weights_by_country = citations.groupby("cited_country")["weight"].sum()
     observed_totals = (
@@ -122,8 +145,9 @@ def analyze_citations(year, source_file, stratum="cited_topic", cluster_zero_val
 def run(years=(2003, 2023)):
     """Run the citation analysis for each year, save the results; returns {year: result dict}."""
     analyses = {}
+    cluster_mapping = load_cluster_mapping()
     for year in years:
-        result = analyze_citations(year, str(CITATION_FILES[year]))
+        result = analyze_citations(year, str(CITATION_FILES[year]), cluster_mapping=cluster_mapping)
         result.pop("citations")                       # the paper-level table is too large to store
         analyses[year] = result
         save_table(result["z_scores"], SECTION, f"z_scores_{year}")

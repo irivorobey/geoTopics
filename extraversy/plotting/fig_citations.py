@@ -23,6 +23,7 @@ from .atoms import *
 from .plotly_tmp import *
 
 from .charts import *
+from .legends import ColorLegend, HandleLegend, LineLegend, SizeLegend, add_legends
 
 
 # Shared citation plotting functions
@@ -56,42 +57,38 @@ def plot_citation_zscore_panel(ax, z_scores, weights_by_country, value_column, *
         z_scores, weights_by_country, north=north, symlog=symlog, lin=lin,
         size_title="Citation weight", color_title="Citation cluster",
         size_legend_values=size_legend_values)
-    return plot_box_scatter_matplotlib(
+    result = plot_box_scatter_matplotlib(
         data, value_column, "group", title=None, panel_titles=[panel_title],
         show_size_legend=show_size_legend, show_color_legend=show_color_legend,
         seed=seed, ax=ax, size_area_range=(8, 120), size_reference=size_reference, **kwargs)
+    low, high = ax.get_xlim()
+    if low <= 0 <= high:                  # reference line at zero, only where zero is on the axis
+        ax.axvline(0, color=MID_GREY, linestyle="--", linewidth=LINE_WIDTH, zorder=0)
+    return result
 
 
-def _citation_legends(fig, left_ax, right_ax, citation_analyses, size_ticks, size_reference, north,
-                      size_area_range=(8, 120)):
-    """One legend row above the dashboard: marker sizes on the left, cluster colours (with year) on the right."""
-    size_handles = [
-        marker_handle(rf"$10^{{{int(round(np.log10(tick)))}}}$", color=WHITE, markeredgecolor=BLACK,
-                      markersize=np.sqrt(size_to_area(tick, *size_reference, *size_area_range)))
-        for tick in size_ticks
-    ]
-    cluster_handles = []
+def _citation_legends(axes, citation_analyses, size_ticks, size_reference, north, size_area_range=(8, 120)):
+    """Legends of the citations dashboard: marker sizes above-left, cluster colours (with year) above-right."""
+    clusters = {}
     for year, result in citation_analyses.items():
         present = set(zscore_frame(result["z_scores"], result["weights_by_country"], north)["clust"].dropna())
-        for cluster, color in CLUSTER_COLORS.items():
-            if cluster in present:
-                cluster_handles.append(marker_handle(f"{cluster} ({year})", color=color, markersize=7))
-    # keep room for the legend row, then align it with the edges of the outer axes (not of the figure)
-    fig.get_layout_engine().set(rect=(0, 0, 1, 0.93))
-    fig.canvas.draw()
-    left, right = left_ax.get_position().x0, right_ax.get_position().x1
-    fig.legend(handles=size_handles, title="Citation weight", loc="upper left",
-               bbox_to_anchor=(left, 1.0), bbox_transform=fig.transFigure, borderaxespad=0, borderpad=0,
-               ncol=len(size_handles), frameon=False, alignment="left")
-    fig.legend(handles=cluster_handles, title="Citation cluster", loc="upper right",
-               bbox_to_anchor=(right, 1.0), bbox_transform=fig.transFigure, borderaxespad=0, borderpad=0,
-               ncol=2, frameon=False, alignment="right")
+        clusters.update({f"{name} ({year})": color for name, color in CLUSTER_COLORS.items() if name in present})
+    return add_legends(axes, [
+        SizeLegend("Citation weight", ticks=size_ticks, reference=size_reference, area_range=size_area_range,
+                   labels=[rf"$10^{{{int(round(np.log10(tick)))}}}$" for tick in size_ticks],
+                   where="above left"),
+        ColorLegend("Citation cluster", clusters, ncol=2, where="above right"),
+    ])
 
 
 def plot_citations_dashboard(citation_analyses, *, title="Citation z-scores by year",
                              panel_titles=None, north=NORTH, symlog=False, lin=2.0,
                              size_ticks=(1e3, 1e4, 1e5), seed=0, figsize=None):
-    """Make one Matplotlib dashboard column per year and one row per citation level."""
+    """Make one Matplotlib dashboard column per year and one row per citation level.
+
+    Points are coloured by the ``clust`` column of ``z_scores`` ("Cluster 1", ... = the country's dynamic
+    cluster in that year, saved by ``analysis.citations``) with the colours of ``CLUSTER_COLORS``.
+    """
     years = list(citation_analyses)
     if not years:
         raise ValueError("Provide at least one year of citation results")
@@ -116,13 +113,19 @@ def plot_citations_dashboard(citation_analyses, *, title="Citation z-scores by y
                            "key": f"{year}_{value_column}"})
     fig, axes, results = compose_matplotlib_dashboard(
         panels, nrows=len(levels), ncols=len(years),
-        figsize=figsize or (FIGURE_WIDTH_IN, 3.4 * len(levels)),
+        figsize=figsize or (FIGURE_WIDTH_IN, 2.5 * len(levels)),
         title=None, layout="constrained")
-    _citation_legends(fig, axes[0, 0], axes[0, -1], citation_analyses, size_ticks, size_reference, north)
-    for ax in np.asarray(axes, dtype=object).flat:          # colour the group names like the groups
+    for ax in np.asarray(axes, dtype=object)[:-1].flat:      # x label only under the bottom row
+        ax.set_xlabel("")
+    _citation_legends(axes, citation_analyses, size_ticks, size_reference, north)
+    for ax in np.asarray(axes, dtype=object).flat:          # group names on two lines, coloured like the groups
         if ax is None:
             continue
-        for tick in ax.get_yticklabels():
-            if tick.get_text() in GROUP_COLORS:
-                tick.set_color(GROUP_COLORS[tick.get_text()])
+        names = [tick.get_text() for tick in ax.get_yticklabels()]
+        ax.set_yticks(ax.get_yticks())
+        ax.set_yticklabels([name.replace(" ", "\n") for name in names], rotation=90, va="center",
+                           multialignment="center", linespacing=1.0)
+        for tick, name in zip(ax.get_yticklabels(), names):
+            if name in GROUP_COLORS:
+                tick.set_color(GROUP_COLORS[name])
     return fig, axes, results

@@ -93,6 +93,25 @@ def arcsinh_transform(lin=2.0):
     return lambda values: np.arcsinh(np.asarray(values, float) / lin)
 
 
+def symlog_ticks(values, decades=range(0, 7), min_ticks=4):
+    """Round tick values (0 and +-1, 10, 100, ...) inside the range of ``values``.
+
+    If that gives fewer than ``min_ticks``, the finer 1-3-10 steps (+-1, 3, 10, 30, ...) are used.
+    """
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    if not len(values):
+        return []
+
+    def inside(multipliers):
+        positive = [m * 10.0 ** k for k in decades for m in multipliers]
+        candidates = sorted({-tick for tick in positive} | {0.0} | set(positive))
+        return [tick for tick in candidates if values.min() <= tick <= values.max()]
+
+    ticks = inside((1,))
+    return ticks if len(ticks) >= min_ticks else inside((1, 3))
+
+
 def zscore_box_scatter_args(z_scores, weights_by_country, *, north, symlog, lin,
                             size_title, color_title, size_legend_values):
     """Data frame and keyword arguments shared by all z-score box/scatter plots."""
@@ -103,4 +122,5 @@ def zscore_box_scatter_args(z_scores, weights_by_country, *, north, symlog, lin,
         color_palette=CLUSTER_COLORS, size_title=size_title, color_title=color_title,
         size_legend_values=size_legend_values,
         value_transform=arcsinh_transform(lin) if symlog else None,
-        x_label="Transformed citation z-score" if symlog else "Citation z-score")
+        value_ticks=symlog_ticks if symlog else None,
+        x_label="Citation z-score (arcsinh scale)" if symlog else "Citation z-score")

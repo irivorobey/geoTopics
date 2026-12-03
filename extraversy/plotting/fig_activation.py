@@ -99,7 +99,7 @@ def plot_activation_map_with_year_scale(activation_map, active_countries, cmap):
     ax_line.set_facecolor("none")
     ax_line.plot(
         active_countries["year"], active_countries["n_countries"],
-        color=MAIN_COLOR, linewidth=FAT_LINE_WIDTH, marker="o", markersize=MARKER_SIZE_SMALL,
+        color=MAIN_COLOR, linewidth=FAT_LINE_WIDTH, marker="o", markersize=MARKER_SIZE,
         markerfacecolor=WHITE, markeredgecolor=MAIN_COLOR, markeredgewidth=MARKER_EDGE_WIDTH,
         zorder=10,
     )

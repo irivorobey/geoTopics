@@ -5,9 +5,13 @@ configures one thing, using only the constants from :mod:`plotting.style`.
 """
 
 import os
+import shutil
+import subprocess
+import tempfile
 
 import numpy as np
 from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 from .style import (
     BLACK, GREY, WHITE, MAIN_COLOR,
@@ -80,11 +84,38 @@ def save_figure(fig, path, **kwargs):
     fig.savefig(path, **kwargs)
 
 
+def save_eps(fig, path, **kwargs):
+    """Save ``fig`` as EPS, keeping the LaTeX fonts (and the look of semi-transparent markers).
+
+    Matplotlib's own EPS backend has no transparency and is fragile with ``text.usetex``, so the figure is
+    saved as PDF first (text typeset by LaTeX) and converted with Ghostscript's ``eps2write``, which flattens
+    the transparency. Needs ``gs`` on the PATH. ``kwargs`` go to ``savefig`` (``bbox_inches="tight"`` by default).
+    """
+    ghostscript = shutil.which("gs")
+    if ghostscript is None:
+        raise RuntimeError("save_eps needs Ghostscript (`gs`) on the PATH")
+    path = os.fspath(path)
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    kwargs.setdefault("bbox_inches", "tight")
+    with tempfile.TemporaryDirectory() as scratch:
+        pdf_path = os.path.join(scratch, "figure.pdf")
+        fig.savefig(pdf_path, **kwargs)
+        subprocess.run([ghostscript, "-q", "-dSAFER", "-dBATCH", "-dNOPAUSE", "-sDEVICE=eps2write",
+                        "-dEPSCrop", f"-sOutputFile={path}", pdf_path], check=True)
+
+
 # --- Legend handles ----------------------------------------------------------
 
 def marker_handle(label, **kwargs):
     """Legend key: a marker without a line (``color``, ``markerfacecolor``, ... via kwargs)."""
     return Line2D([], [], marker="o", linestyle="", label=label, **kwargs)
+
+
+def patch_handle(label, color):
+    """Legend key: a filled rectangle (used for the Global North / Global South colours)."""
+    return Patch(facecolor=color, edgecolor=color, label=label)
 
 
 def line_handle(label, color, linewidth=FAT_LINE_WIDTH):
@@ -103,8 +134,8 @@ def dumbbell_legend_handles(first_label, second_label, p_label):
     The dots have the size of the dumbbell markers (``HIGHLIGHT_MARKER_AREA``, an area in pt^2)."""
     size = dict(markersize=np.sqrt(HIGHLIGHT_MARKER_AREA), markeredgewidth=LINE_WIDTH)
     return [
-        line_handle("Global North", GLOBAL_NORTH),
-        line_handle("Global South", GLOBAL_SOUTH),
+        patch_handle("Global North", GLOBAL_NORTH),
+        patch_handle("Global South", GLOBAL_SOUTH),
         marker_handle(first_label, color=GREY, **size),
         marker_handle(second_label, color=MAIN_COLOR, **size),
         hollow_marker_handle(p_label, **size),
@@ -129,9 +160,14 @@ def size_legend(fig, anchor_ax, values, lo, hi, *, title, labels=None,
     return True
 
 
+def _is_group(value):
+    return str(value) in ("Global North", "Global South")
+
+
 def color_legend(fig, anchor_ax, values, palette, *, title, offset=0.0):
     """Figure legend of coloured circles, one per category value."""
-    handles = [marker_handle(str(v), color=palette.get(v, GREY)) for v in values]
+    handles = [patch_handle(str(v), palette.get(v, GREY)) if _is_group(v)
+               else marker_handle(str(v), color=palette.get(v, GREY)) for v in values]
     fig.legend(handles=handles, title=title, loc="lower right", bbox_to_anchor=(1, 1 + offset),
                frameon=False, ncol=max(1, len(handles)), alignment="right",
                bbox_transform=anchor_ax.transAxes)

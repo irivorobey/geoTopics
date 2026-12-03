@@ -6,6 +6,7 @@ import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+import networkx as nx
 import seaborn as sns
 from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LinearSegmentedColormap, Normalize, to_rgba
@@ -21,6 +22,12 @@ from .prep import *
 from .annotate import *
 from .atoms import *
 from .plotly_tmp import *
+from .legends import ColorLegend, SizeLegend, add_legends
+
+
+def decade_years(years, step=10):
+    """The years in ``years`` that are multiples of ``step`` (shared x ticks of plots A and B)."""
+    return [int(year) for year in years if int(year) % step == 0]
 
 
 def plot_polycentrism_trends(polycentrism_by_year, ax=None):
@@ -31,16 +38,16 @@ def plot_polycentrism_trends(polycentrism_by_year, ax=None):
 
     # N_eff on the left axis
     #ax1.plot(polycentrism_by_year.index, polycentrism_by_year['N_eff'], 'ok', markersize=5)
-    ax1.plot(polycentrism_by_year.index, polycentrism_by_year['N_eff'], 'o-', color=GREY, markersize=MARKER_SIZE)
+    ax1.plot(polycentrism_by_year.index, polycentrism_by_year['N_eff'], 'o-', color=MID_GREY, markersize=MARKER_SIZE, linewidth=FAT_LINE_WIDTH)
     # ax1.set_xlabel('Year', size=9)
     ax1.tick_params(labelsize=FONT_SIZE)
-    ax1.set_ylabel(r'$N_{dominant}$', size=FONT_SIZE, color=GREY)
+    ax1.set_ylabel(r'$N_{dominant}$', size=FONT_SIZE, color=MID_GREY)
     ax1.grid(alpha=GRID_ALPHA)
 
     # N_eff_relative on the right axis
     ax2 = ax1.twinx()
     #ax2.plot(polycentrism_by_year.index, polycentrism_by_year['N_eff_relative'], 'sk', markersize=5)
-    ax2.plot(polycentrism_by_year.index, polycentrism_by_year['N_eff_relative'], 's-', color=MAIN_COLOR, markersize=MARKER_SIZE)
+    ax2.plot(polycentrism_by_year.index, polycentrism_by_year['N_eff_relative'], 's-', color=MAIN_COLOR, markersize=MARKER_SIZE, linewidth=FAT_LINE_WIDTH)
     ax2.set_ylabel(r'$N_{dominant}/N_{active}$', size=FONT_SIZE, color=MAIN_COLOR)
 
     # --- trend line for N_eff_relative from 2010 onward ---
@@ -67,6 +74,11 @@ def plot_polycentrism_trends(polycentrism_by_year, ax=None):
         bbox=dict(boxstyle='round', fc=WHITE, ec=BLACK, alpha=ANNOTATION_ALPHA)
     )
     ax2.tick_params(labelsize=FONT_SIZE)
+
+    # same x range and ticks as the PageRank heatmap under it (one cell per year, centred on the year)
+    years_all = polycentrism_by_year.index
+    ax1.set_xlim(years_all.min() - 0.5, years_all.max() + 0.5)
+    ax1.set_xticks(decade_years(years_all))
 
     return ax1
 
@@ -133,8 +145,9 @@ def plot_dominant_country_heatmap(page_rank_table, dominant_countries, order="me
     ax.set_ylabel("")
     for label, north in zip(ax.get_yticklabels(), is_north):
         label.set_color(label_colors["Global North" if north else "Global South"])
-    ax.set_xticks(np.arange(0, len(selected_values.columns), 5) + 0.5)
-    ax.set_xticklabels(selected_values.columns[::5], size=FONT_SIZE, rotation=90)
+    tick_years = decade_years(selected_values.columns)
+    ax.set_xticks([list(map(int, selected_values.columns)).index(year) + 0.5 for year in tick_years])
+    ax.set_xticklabels(tick_years, size=FONT_SIZE, rotation=0)
     colorbar_axis = ax.inset_axes([1.02, 0, 0.015, 1])
     colorbar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=colorbar_axis)
     colorbar.set_label("PageRank", size=FONT_SIZE)
@@ -207,7 +220,7 @@ def plot_network_sensitivity(sensitivity_results):
 
 
 COL = {"North": GLOBAL_NORTH, "South": GLOBAL_SOUTH}
-C03, C23 = GREY, MAIN_COLOR
+C03, C23 = MID_GREY, MAIN_COLOR
 SHORT = {"United Kingdom of Great Britain and Northern Ireland": "UK",
          "United States of America": "US",
          "Russian Federation": "Russia"}
@@ -223,7 +236,12 @@ LABELS = {"excess": "Excess PageRank share: Global South",
 
 def plot_enrichment_change(dd, groups, countries=None, years=(2003, 2023),
                            metric="excess", p_thr=0.05, figsize=None, save=None,
-                           ax=None, show_legend=True):
+                           ax=None, show_legend=True, orientation="horizontal"):
+    """Dumbbell plot of the change between two years.
+
+    ``orientation="horizontal"``: one row per country, values along x (arrows point sideways).
+    ``"vertical"``: one column per country, values along y (arrows point up / down).
+    """
     y0, y1 = years
     d = dd[dd["target"] != "ALL"].copy()
     d["excess"] = d["share"] - d["null_mean"]
@@ -254,6 +272,38 @@ def plot_enrichment_change(dd, groups, countries=None, years=(2003, 2023),
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
+    if orientation == "vertical":
+        x = np.arange(len(val))
+        for xi, country in zip(x, val.index):
+            color = COL.get(g.get(country), BLACK)
+            v0, v1 = val.loc[country, y0], val.loc[country, y1]
+            ax.annotate("", xy=(xi, v1), xytext=(xi, v0),
+                        arrowprops=dict(arrowstyle="-|>", color=color, lw=LINE_WIDTH, shrinkA=4, shrinkB=4))
+            for year, marker_color in ((y0, C03), (y1, C23)):
+                significant = pv.loc[country, year] <= p_thr
+                ax.scatter(xi, val.loc[country, year], s=HIGHLIGHT_MARKER_AREA, zorder=3,
+                           facecolor=marker_color if significant else WHITE,
+                           edgecolor=marker_color, linewidth=LINE_WIDTH)
+        ax.axhline(1 if metric == "E" else 0, color=BLACK, linestyle="--", linewidth=LINE_WIDTH, zorder=0)
+        ax.set_xticks(x)
+        ax.set_xticklabels([display_country_name(country) for country in val.index],
+                           rotation=90, fontsize=FONT_SIZE)
+        for label, country in zip(ax.get_xticklabels(), val.index):
+            label.set_color(COL.get(g.get(country), BLACK))
+        ax.tick_params(axis="x", bottom=False)
+        ax.set_xlim(-0.7, len(val) - 0.3)
+        ax.set_ylabel(LABELS[metric])
+        ax.grid(axis="y", alpha=GRID_ALPHA)
+        style_spines(ax, color=None, linewidth=None)
+        if show_legend:
+            bottom_legend(fig, dumbbell_legend_handles(str(y0), str(y1), fr"$p\geq {p_thr}$"),
+                          ncol=3, fontsize=FONT_SIZE)
+        if owns_figure:
+            fig.tight_layout(rect=(0, 0.12 if show_legend else 0.02, 1, 1))
+        if save:
+            fig.savefig(save, dpi=SAVE_DPI, bbox_inches="tight")
+        return fig, ax, delta
+
     y = np.arange(len(val))
 
     for yi, country in zip(y, val.index):
@@ -323,29 +373,179 @@ def plot_enrichment_change(dd, groups, countries=None, years=(2003, 2023),
     return fig, ax, delta
 
 
+def _separate_nodes(pos, radii_pt, pt_per_unit, label_wh_pt=None, gap_pt=1.5, label_gap_pt=4.0, max_iter=1000):
+    """Push nodes apart until no two discs touch and no two (centred) label boxes overlap.
+
+    ``pos`` {node: (x, y)} in data units, ``radii_pt`` {node: radius in pt}, ``pt_per_unit`` the scale of the axes,
+    ``label_wh_pt`` {node: (text width, text height) in pt} for the labelled nodes. Returns the new positions."""
+    names = list(pos)
+    xy = np.array([pos[node] for node in names], dtype=float)
+    radius = (np.array([radii_pt[node] for node in names]) + gap_pt / 2) / pt_per_unit
+    label_wh_pt = label_wh_pt or {}
+    labelled = [names.index(node) for node in label_wh_pt]
+    half_box = np.array([label_wh_pt[node] for node in label_wh_pt]).reshape(-1, 2) / 2 / pt_per_unit
+    box_gap = label_gap_pt / pt_per_unit
+    rng = np.random.default_rng(0)
+    for _ in range(max_iter):
+        moved = False
+        for p in range(len(labelled)):                    # label boxes: separate along the cheaper axis
+            for q in range(p + 1, len(labelled)):
+                a, b = labelled[p], labelled[q]
+                difference = xy[a] - xy[b]
+                penetration = half_box[p] + half_box[q] + box_gap - np.abs(difference)
+                if penetration.min() > 1e-6:
+                    axis = int(np.argmin(penetration))
+                    sign = 1.0 if difference[axis] >= 0 else -1.0
+                    xy[a, axis] += sign * penetration[axis] / 2 * 1.02
+                    xy[b, axis] -= sign * penetration[axis] / 2 * 1.02
+                    moved = True
+        difference = xy[:, None, :] - xy[None, :, :]      # discs: push along the line between the centres
+        distance = np.linalg.norm(difference, axis=-1)
+        np.fill_diagonal(distance, np.inf)
+        overlap = radius[:, None] + radius[None, :] - distance
+        if overlap.max() <= 1e-6 and not moved:
+            break
+        for a, b in zip(*np.where(np.triu(overlap > 1e-6, 1))):
+            direction = xy[a] - xy[b]
+            norm = np.linalg.norm(direction)
+            direction = direction / norm if norm > 1e-9 else rng.normal(size=2) / 1.0
+            direction = direction / np.linalg.norm(direction)
+            push = overlap[a, b] * 0.5 * 1.02
+            # the smaller node moves more, so the hubs stay close to their force-directed position
+            share_a, share_b = radius[b] / (radius[a] + radius[b]), radius[a] / (radius[a] + radius[b])
+            xy[a] += direction * push * share_a * 2
+            xy[b] -= direction * push * share_b * 2
+    return dict(zip(names, xy))
+
+
+def plot_aspiration_graph(network, ax, label_countries=(), *, node_scale=GRAPH_NODE_SCALE, layout_seed=1,
+                          spread=1.3, title=None):
+    """Draw one aspiration network: node area proportional to PageRank, colour = Global North / South.
+
+    Labels (``label_countries``) are centred on their nodes; the layout is a force-directed one in which
+    nodes are then moved apart until neither nodes nor labels overlap. Everything is sized in points, so
+    call this after the figure margins are final. Returns the node positions."""
+    fig = ax.figure
+    nodes = sorted(network.nodes, key=lambda node: -network.nodes[node]["PR"])   # big first, small drawn on top
+    sizes = {node: node_scale * network.nodes[node]["PR"] for node in nodes}
+    radii_pt = {node: np.sqrt(size) / 2 for node, size in sizes.items()}   # scatter area s: diameter sqrt(s)
+    labelled = [node for node in nodes if node in set(label_countries)]
+    text = {node: latex_bold(SHORT.get(node, node)) for node in labelled}   # bold labels (also with usetex)
+
+    pos = nx.spring_layout(network.to_undirected(), seed=layout_seed, iterations=200)
+    pos = {node: np.asarray(point) * spread for node, point in pos.items()}
+    ax.set_aspect("equal")
+    ax.set_anchor("N")         # panels of different shape keep their titles on one line
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    label_wh_pt = {}
+    for node in labelled:
+        probe = ax.text(0, 0, text[node], fontsize=FONT_SIZE_ANNOTATION, fontweight="bold")
+        box = probe.get_window_extent(renderer)
+        probe.remove()
+        label_wh_pt[node] = (box.width * 72 / fig.dpi, box.height * 72 / fig.dpi)
+
+    pad = 0.05
+    for _ in range(4):      # points per data unit depends on the extent, which depends on the positions
+        points = np.array(list(pos.values()))
+        low, high = points.min(0) - pad, points.max(0) + pad
+        ax.set_xlim(low[0], high[0])
+        ax.set_ylim(low[1], high[1])
+        fig.canvas.draw()
+        box = ax.get_window_extent().transformed(fig.dpi_scale_trans.inverted())
+        pt_per_unit = min(box.width * 72 / (high[0] - low[0]), box.height * 72 / (high[1] - low[1]))
+        pos = _separate_nodes(pos, radii_pt, pt_per_unit, label_wh_pt)
+    points = np.array(list(pos.values()))
+    margin = max(radii_pt.values()) / pt_per_unit
+    ax.set_xlim(points[:, 0].min() - margin, points[:, 0].max() + margin)
+    ax.set_ylim(points[:, 1].min() - margin, points[:, 1].max() + margin)
+
+    nx.draw_networkx_edges(network, pos, ax=ax, edge_color=GRAPH_EDGE_COLOR, width=GRAPH_EDGE_WIDTH,
+                           alpha=GRAPH_EDGE_ALPHA, arrows=True, arrowstyle="-",
+                           connectionstyle=f"arc3,rad={GRAPH_EDGE_CURVATURE}")
+    nx.draw_networkx_nodes(network, pos, nodelist=nodes, node_size=[sizes[node] for node in nodes],
+                           node_color=[GROUP_COLORS[network.nodes[node]["area"]] for node in nodes],
+                           linewidths=0, ax=ax)
+    for node in labelled:
+        ax.annotate(text[node], xy=pos[node], ha="center", va="center", fontsize=FONT_SIZE_ANNOTATION,
+                    fontweight="bold", color=BLACK, zorder=5)
+    ax.set_axis_off()
+    if title:
+        ax.set_title(title, loc="left")
+    return pos
+
+
+def plot_aspiration_graph_dashboard(networks, dominant_countries, *, years=(2003, 2023), panel_titles=None,
+                                    node_scale=GRAPH_NODE_SCALE, size_ticks=(0.01, 0.1, 0.2), layout_seed=1,
+                                    figsize=(FIGURE_WIDTH_IN, 4.2)):
+    """Two aspiration networks side by side (default 2003 and 2023); node area is proportional to PageRank.
+
+    The legends follow the scatter plots: marker sizes (PageRank, ``size_ticks``) bottom left, colours bottom right."""
+    panel_titles = panel_titles or [f"{'AB'[i]}: Aspiration network, {year}" for i, year in enumerate(years)]
+    fig, axes = plt.subplots(1, len(years), figsize=figsize)
+    axes = np.atleast_1d(axes)
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.94, bottom=0.2, wspace=0.05)
+    for ax, year, title in zip(axes, years, panel_titles):   # sizes are in points: the margins must be final
+        plot_aspiration_graph(networks[year], ax, dominant_countries, node_scale=node_scale,
+                              layout_seed=layout_seed, title=title)
+    add_legends(axes, [
+        SizeLegend("PageRank", size_ticks, area_function=lambda value: node_scale * value, where="under left"),
+        ColorLegend("UNCTAD classification", GROUP_COLORS, where="under right"),
+    ])
+    return fig, dict(zip(years, axes))
+
+
 def plot_aspiration_network_dashboard(polycentrism_by_year, page_rank_table,
                                       dominant_countries, enrichment_table,
                                       country_groups, *, years=(2003, 2023),
-                                      metric="excess", panel_titles=None, iso2_by_name=None):
-    """Compose the three aspiration plots on a fixed-width, 2:1 dashboard."""
+                                      metric="excess", panel_titles=None, iso2_by_name=None, layout="stacked",
+                                      networks=None, graph_year=2023, graph_node_scale=GRAPH_NODE_SCALE):
+    """Compose the three aspiration plots on a fixed-width dashboard.
+
+    ``layout="stacked"``: the three plots one under another (the dumbbell plot with vertical arrows).
+    ``layout="side"``: the two time plots on the left, the dumbbell plot (horizontal arrows) on the right.
+    ``layout="grid"``: four axes (2 x 2): the two time plots on the left, the network of ``graph_year`` (taken
+    from ``networks``, {year: DiGraph}) top right, the dumbbell plot (vertical arrows) bottom right.
+    """
     panel_titles = panel_titles or {
         "polycentrism": "A: Polycentrism over time",
         "page_rank": "B: Dominant country PageRank",
         "enrichment": "C: Global South origin contribution",
+        "network": f"D: Aspiration network, {graph_year}",
     }
     dominant_count = len(set(dominant_countries))
     enrichment_count = enrichment_table.loc[
         enrichment_table["target"] != "ALL", "target"
     ].nunique()
-    figure_height = 5
-    fig = plt.figure(figsize=(FIGURE_WIDTH_IN, figure_height))
-    grid = fig.add_gridspec(
-        2, 2, width_ratios=(2, 1), height_ratios=(1, 1),
-        hspace=0.3, wspace=0.3,
-    )
-    polycentrism_ax = fig.add_subplot(grid[0, 0])
-    heatmap_ax = fig.add_subplot(grid[1, 0])
-    enrichment_ax = fig.add_subplot(grid[:, 1])
+    if layout == "stacked":
+        fig = plt.figure(figsize=(FIGURE_WIDTH_IN, 8))
+        grid = fig.add_gridspec(3, 1, height_ratios=(1, 1.2, 1), hspace=0.25)
+        polycentrism_ax = fig.add_subplot(grid[0, 0])
+        heatmap_ax = fig.add_subplot(grid[1, 0])
+        enrichment_ax = fig.add_subplot(grid[2, 0])
+        orientation, legend_anchor, margins = "vertical", (0.5, -0.04), dict(
+            left=0.1, right=0.88, top=0.96, bottom=0.1)
+    elif layout == "side":
+        fig = plt.figure(figsize=(FIGURE_WIDTH_IN, 5))
+        grid = fig.add_gridspec(2, 2, width_ratios=(2, 1), height_ratios=(1, 1), hspace=0.3, wspace=0.3)
+        polycentrism_ax = fig.add_subplot(grid[0, 0])
+        heatmap_ax = fig.add_subplot(grid[1, 0])
+        enrichment_ax = fig.add_subplot(grid[:, 1])
+        orientation, legend_anchor, margins = "horizontal", (0.5, -0.04), dict(
+            left=0.08, right=0.96, top=0.95, bottom=0.1)
+    elif layout == "grid":
+        if networks is None:
+            raise ValueError("layout='grid' needs `networks` ({year: DiGraph})")
+        fig = plt.figure(figsize=(FIGURE_WIDTH_IN, 7))
+        grid = fig.add_gridspec(2, 2, width_ratios=(1.1, 1), hspace=0.3, wspace=0.55)
+        polycentrism_ax = fig.add_subplot(grid[0, 0])
+        heatmap_ax = fig.add_subplot(grid[1, 0])
+        graph_ax = fig.add_subplot(grid[0, 1])
+        enrichment_ax = fig.add_subplot(grid[1, 1])
+        orientation, legend_anchor, margins = "vertical", (0.5, -0.04), dict(
+            left=0.07, right=0.97, top=0.96, bottom=0.1)
+    else:
+        raise ValueError("layout must be 'stacked', 'side' or 'grid'")
 
     plot_polycentrism_trends(polycentrism_by_year, ax=polycentrism_ax)
     plot_dominant_country_heatmap(
@@ -354,18 +554,22 @@ def plot_aspiration_network_dashboard(polycentrism_by_year, page_rank_table,
     )
     plot_enrichment_change(
         enrichment_table, country_groups, countries=dominant_countries,
-        years=years, metric=metric, ax=enrichment_ax, show_legend=False,
+        years=years, metric=metric, ax=enrichment_ax, show_legend=False, orientation=orientation,
     )
 
     polycentrism_ax.set_title(panel_titles["polycentrism"], loc="left")
     heatmap_ax.set_title(panel_titles["page_rank"], loc="left")
     enrichment_ax.set_title(panel_titles["enrichment"], loc="left")
     legend_handles = dumbbell_legend_handles(str(years[0]), str(years[1]), "$p$ not significant")
-    bottom_legend(fig, legend_handles, ncol=5, anchor=(0.5, -0.1), fontsize=FONT_SIZE)
-    fig.subplots_adjust(left=0.08, right=0.96, top=0.95, bottom=0.1)
+    bottom_legend(fig, legend_handles, ncol=5, anchor=legend_anchor, fontsize=FONT_SIZE)
+    fig.subplots_adjust(**margins)
     axes = {
         "polycentrism": polycentrism_ax,
         "page_rank": heatmap_ax,
         "enrichment": enrichment_ax,
     }
+    if layout == "grid":    # last: node and label sizes are in points, so the margins must be final
+        plot_aspiration_graph(networks[graph_year], graph_ax, dominant_countries,
+                              node_scale=graph_node_scale, title=panel_titles["network"])
+        axes["network"] = graph_ax
     return fig, axes

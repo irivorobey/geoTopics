@@ -38,8 +38,19 @@ def plot_box_scatter_matplotlib(data, value_columns, category_column, *, size_co
                                 annotation_label_column=None, annotation_fontsize=FONT_SIZE_ANNOTATION,
                                 annotation_color=MAIN_COLOR, annotation_row_offset=0.5,
                                 annotation_gap=5, annotation_group_max_size=5, jitter_width=0.15,
-                                size_reference=None):
-    """Draw one horizontal box-and-scatter panel per value column."""
+                                size_reference=None, size_legend_where=None, color_legend_where=None,
+                                value_ticks=None, legend_title_position="over"):
+    """Draw one horizontal box-and-scatter panel per value column.
+
+    ``value_transform`` rescales the values before drawing. With ``value_ticks`` (a list of original
+    values, or a function of the panel's original values returning one) the x ticks are placed at the
+    transformed positions but labelled with the original values.
+
+    ``show_size_legend`` / ``show_color_legend`` switch the legends on. With the default placement
+    they sit above the first panel; pass ``size_legend_where`` / ``color_legend_where`` (for example
+    ``"above left"``, ``"under center"``, ``"right"``; see :mod:`plotting.legends`) to place them
+    around the whole plot instead.
+    """
     values = [value_columns] if isinstance(value_columns, str) else list(value_columns)
     panel_titles = values if panel_titles is None else panel_titles
     category_order = category_order or list(data[category_column].dropna().unique())
@@ -84,6 +95,11 @@ def plot_box_scatter_matplotlib(data, value_columns, category_column, *, size_co
                 point_labels += label_candidates(
                     subset, x, y, y_pos, areas, column=annotation_column,
                     values=annotation_values, label_column=annotation_label_column)
+        if value_transform and value_ticks is not None:
+            raw = valid[value_col].to_numpy(dtype=float)
+            ticks = np.asarray(value_ticks(raw) if callable(value_ticks) else value_ticks, dtype=float)
+            ax.set_xticks(value_transform(ticks))
+            ax.set_xticklabels([f"{tick:g}".replace("-", "\u2212") for tick in ticks])
         format_category_axis(ax, positions, panel_title,
                              label_padding=annotation_row_offset + 0.4 if point_labels else None)
         if point_labels:
@@ -96,6 +112,23 @@ def plot_box_scatter_matplotlib(data, value_columns, category_column, *, size_co
         style_spines(ax)
 
     axes[-1].set_xlabel(x_label or values[0])
+    if size_legend_where or color_legend_where:
+        from .legends import ColorLegend, SizeLegend, add_legends
+        specs = []
+        if show_size_legend and size_column and size_title is not None and data[size_column].notna().any():
+            ticks = size_legend_values or list(np.nanquantile(data[size_column].dropna(), [0.25, 0.5, 0.75]))
+            specs.append(SizeLegend(size_title, ticks, (np.nanmin(data[size_column]), np.nanmax(data[size_column])),
+                                    area_range=size_area_range, labels=size_legend_labels,
+                                    where=size_legend_where or "above left",
+                                    title_position=legend_title_position))
+        if show_color_legend and color_column and color_values and color_title is not None:
+            specs.append(ColorLegend(color_title, {str(v): color_palette.get(v, GREY) for v in color_values},
+                                     where=color_legend_where or "above right",
+                                     title_position=legend_title_position))
+        layout_figure_header(fig, axes, title, has_legend=False, owns_figure=owns_figure)
+        if specs:
+            add_legends(axes, specs)
+        return fig, axes
     legend_rows = []
     legend_offset = 0 if panel_title is None else 0.05
 
